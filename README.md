@@ -84,3 +84,7 @@ Known gap: a small fraction inside a sentence loses its bar. Drawing and selecti
 ## What comes next
 
 **iCloud.** The models already meet CloudKit's rules: every property has a default, relationships are optional, nothing is marked unique. Turning it on means adding the capability and a container, merging starter papers that two devices each created (match on `catalogID`), and storing imported PDFs as assets. Papers with a public URL can simply be downloaded again.
+
+## License
+
+[MIT](LICENSE)

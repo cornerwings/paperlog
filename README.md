@@ -7,7 +7,7 @@ A quiet place to read computer science papers, for iPad and iPhone. Native Swift
 
 ## Run it
 
-Open `PaperLog.xcodeproj` in Xcode 26 and run the `PaperLog` scheme on an iOS 26 simulator or device. A device needs your team under Signing & Capabilities.
+Open `PaperLog.xcodeproj` in Xcode 26 and run the `PaperLog` scheme on an iOS 26 simulator or device. To run on a device, put your Apple team in `Config/Local.xcconfig`, which git ignores: `DEVELOPMENT_TEAM = ABCDE12345`. Choosing a team under Signing & Capabilities also works, but writes it into the project file.
 
 The first launch adds ten papers to the queue. Only their metadata ships with the app; each PDF is downloaded from its author's, publisher's or university's public copy, then kept for offline reading.
 

@@ -47,15 +47,22 @@ private struct ReaderScreen: View {
     @AppStorage("theme") private var themeChoice = ReadingTheme.automatic
     @AppStorage("trimsMargins") private var trimsMargins = true
     @AppStorage("marksCitations") private var marksCitations = true
+    @AppStorage("readsAsText") private var prefersText = UIDevice.current.userInterfaceIdiom == .phone
+    @AppStorage("textScale") private var textScale = 1.0
     @State private var showsContents = false
     @State private var showsAppearance = false
 
     private var theme: ReadingTheme { themeChoice.resolved(system) }
+    private var showsText: Bool { model.readsAsText(byDefault: prefersText) }
 
     var body: some View {
         ZStack {
             Color(uiColor: theme.background).ignoresSafeArea()
-            if model.document != nil {
+            if model.document != nil, showsText {
+                TextCanvas(model: model, theme: theme, annotationStamp: model.annotationStamp, marksCitations: marksCitations, scale: textScale)
+                    .overlay(alignment: .topLeading) { citationAnchor }
+                    .ignoresSafeArea(edges: .vertical)
+            } else if model.document != nil {
                 PDFCanvas(model: model, theme: theme, annotationStamp: model.annotationStamp, isDrawing: model.isDrawing,
                           marksCitations: marksCitations, trimsMargins: trimsMargins)
                     .overlay(alignment: .topLeading) { citationAnchor }
@@ -82,7 +89,8 @@ private struct ReaderScreen: View {
         .toolbarVisibility(model.showsChrome || model.isDrawing ? .visible : .hidden, for: .navigationBar)
         .statusBarHidden(!model.showsChrome)
         .persistentSystemOverlays(model.showsChrome ? .automatic : .hidden)
-        .sheet(isPresented: Binding(get: { showsAppearance && width == .compact }, set: { showsAppearance = $0 })) { AppearancePanel() }
+        .sheet(isPresented: Binding(get: { showsAppearance && width == .compact }, set: { showsAppearance = $0 })) { AppearancePanel(isText: showsText) }
+        .fullScreenCover(item: $model.figure) { FigureView(model: model, figure: $0, theme: theme) }
         .sheet(item: $model.draft) { NoteEditor(model: model, draft: $0) }
         .onChange(of: library.filesVersion) { Task { await model.open() } }
         .onChange(of: width, initial: true) { model.isCompact = width == .compact }
@@ -112,6 +120,8 @@ private struct ReaderScreen: View {
                     // One menu on a phone, so the paper's name has room.
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu("More", systemImage: "ellipsis") {
+                            layoutAction
+                            Divider()
                             markUpActions
                             Divider()
                             Button("Reading Appearance", systemImage: "textformat.size") { showsAppearance = true }
@@ -120,8 +130,11 @@ private struct ReaderScreen: View {
                 } else {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Button("Reading Appearance", systemImage: "textformat.size") { showsAppearance = true }
-                            .popover(isPresented: $showsAppearance) { AppearancePanel() }
-                        Menu("Mark Up", systemImage: "pencil.tip") { markUpActions }
+                            .popover(isPresented: $showsAppearance) { AppearancePanel(isText: showsText) }
+                        Menu("Mark Up", systemImage: "pencil.tip") {
+                            markUpActions
+                            if model.canReadAsText { Divider(); layoutAction }
+                        }
                     }
                 }
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
@@ -139,6 +152,17 @@ private struct ReaderScreen: View {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder private var layoutAction: some View {
+        if model.canReadAsText {
+            Button(showsText ? "Show Printed Page" : "Read as Text", systemImage: showsText ? "doc.richtext" : "text.alignleft") {
+                let choice = !showsText
+                model.textChoice = choice
+                // Choosing text for a scan says nothing about other papers.
+                if model.analysis?.isScanned != true { prefersText = choice }
             }
         }
     }
@@ -184,7 +208,7 @@ private struct ReaderScreen: View {
         return Color.clear
             .frame(width: max(1, rect.width), height: max(1, rect.height))
             .popover(item: $model.citation, attachmentAnchor: .rect(.bounds)) { open in
-                CitationCard(model: model, keys: open.mention.keys, mention: open.mention)
+                CitationCard(model: model, keys: open.keys, mention: open.mention)
                     .frame(minWidth: 380, idealWidth: 420, maxWidth: 480, minHeight: 320, idealHeight: 520)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
@@ -287,7 +311,7 @@ private struct RegionSelector: View {
         }
         .contentShape(.rect)
         .gesture(DragGesture(minimumDistance: 4).onChanged { start = $0.startLocation; end = $0.location }.onEnded { _ in
-            if let rect { model.isSelectingRegion = false; model.canvas?.capture(rect) }
+            if let rect { model.isSelectingRegion = false; (model.canvas as? CanvasController)?.capture(rect) }
         })
         .accessibilityIdentifier("region")
     }
@@ -334,6 +358,8 @@ struct ContentsView: View {
 }
 
 struct AppearancePanel: View {
+    var isText = false
+    @AppStorage("textScale") private var textScale = 1.0
     @AppStorage("theme") private var theme = ReadingTheme.automatic
     @AppStorage("trimsMargins") private var trimsMargins = true
     @AppStorage("marksCitations") private var marksCitations = true
@@ -357,7 +383,15 @@ struct AppearancePanel: View {
                 }
             }
             VStack(spacing: 12) {
-                Toggle("Trim page margins", isOn: $trimsMargins)
+                if isText {
+                    HStack(spacing: 14) {
+                        Text("A").font(.reading(.footnote)).accessibilityHidden(true)
+                        Slider(value: $textScale, in: 0.8...1.6, step: 0.1) { Text("Text size") }
+                        Text("A").font(.reading(.title2)).accessibilityHidden(true)
+                    }
+                } else {
+                    Toggle("Trim page margins", isOn: $trimsMargins)
+                }
                 Toggle("Underline citations", isOn: $marksCitations)
             }.font(.subheadline)
         }

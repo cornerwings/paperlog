@@ -63,8 +63,24 @@ xcodebuild test -project PaperLog.xcodeproj -scheme PaperLog -destination 'platf
 - A scanned paper with no text layer can be read and drawn on, but has no contents, citations or grounded answers.
 - Reference lists in unusual formats may be split badly. The printed text is always shown beside the match.
 
+## Reading as text
+
+A phone opens papers as one column of text; an iPad opens the printed page. Either can switch from the menu.
+
+`FlowBuilder` makes the text. Lines that read as sentences become prose, and whatever ink is left on the page (figures, tables, code, displayed equations) is cut out as pictures and placed where it belongs. Every piece remembers where it was printed, so highlights, citations and your place carry over between the two views.
+
+Citations open the same card as on the page, including those inside a table or another picture. "Figure 3", "Section 4.1" and web addresses go where they say, whether or not the PDF links them, and an entry in the reference list opens its card.
+
+It prefers showing the page to getting the text wrong:
+
+- A paragraph with symbols that have no text behind them is shown as a picture.
+- A paper with many of those, such as Chord, only opens as printed.
+- Scans open as printed, because recognised text garbles symbols. You can still ask for the text.
+
+Known gap: a small fraction inside a sentence loses its bar. Drawing and selecting a region switch to the page while you use them.
+
+`swift run paperprobe paper.pdf -f` prints a paper as the text view would set it, and `-l -v` lists what each link in it leads to.
+
 ## What comes next
 
 **iCloud.** The models already meet CloudKit's rules: every property has a default, relationships are optional, nothing is marked unique. Turning it on means adding the capability and a container, merging starter papers that two devices each created (match on `catalogID`), and storing imported PDFs as assets. Papers with a public URL can simply be downloaded again.
-
-**Reflowed reading.** `PaperAnalysis.blocks` already holds the paper as ordered paragraphs with their sections and page rectangles. A reflowed view can draw those and share annotations and citations with the page. Equations and figures should stay as images cut from the page.

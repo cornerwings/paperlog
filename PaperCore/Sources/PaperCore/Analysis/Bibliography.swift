@@ -55,16 +55,38 @@ enum Bibliography {
             let location = PageRect(page: first.page, rect: rects.dropFirst().reduce(rects[0]) { $0.union($1) })
             var entry = ReferenceParser.parse(key: group.key, text: text, location: location)
             if style == .authorYear {
-                guard let name = text.split(whereSeparator: { $0 == "," || $0 == " " }).first, let year = entry.year else { return nil }
-                entry.key = authorYearKey(String(name), String(year))
+                let name = letters(surname(entry.authors ?? text))
+                guard !name.isEmpty else { return nil }
+                guard let year = entry.year else {
+                    // Undated work can still be reached by the PDF's links.
+                    entry.key = ([name] + "abcdefghijklmnopqrstuvwxyz".map { name + "-" + String($0) }).first { !seen.contains($0) } ?? name
+                    return seen.insert(entry.key).inserted ? entry : nil
+                }
+                let stem = name + String(year), printed = TextTools.firstMatch("(?<![\\d.])\(year)([a-z])\\b", in: text)?[1]
+                // "2020a" keeps its letter. Works that share a name and year get one so neither is lost.
+                entry.key = ([stem + (printed ?? "")] + "abcdefghijklmnopqrstuvwxyz".map { stem + String($0) }).first { !seen.contains($0) } ?? stem
             }
             return seen.insert(entry.key).inserted ? entry : nil
         }
         return Result(entries: entries, range: start..<end, heading: lines[start])
     }
 
-    static func authorYearKey(_ surname: String, _ year: String) -> String {
-        surname.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).filter(\.isLetter) + year.prefix(4)
+    /// Accents some PDFs print as separate characters, as in "Rockt¨ aschel".
+    static let accents = "¨´`ˆ˜ˇ˚¸˝"
+
+    static func letters(_ s: String) -> String {
+        s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).filter(\.isLetter)
+    }
+
+    /// The first author's surname, from "Lamport, L.", "Duchi, John", "Brown TB" or "Jacob Devlin".
+    static func surname(_ authors: String) -> String {
+        let text = authors.replacingOccurrences(of: "\\s?[\(accents)]\\s?(?=\\p{L})", with: "", options: .regularExpression)
+        guard let m = TextTools.firstMatch(#"^(.+?)(?:(,)\s*|\s+(?:and|&|et)\s|\s*[(\d]|$)([^,]*)"#, in: text), let first = m[1] else { return "" }
+        var words = first.split(separator: " ").map(String.init)
+        while words.count > 1, ["Jr", "Jr.", "Sr.", "II", "III"].contains(words.last!) { words.removeLast() }
+        let isInitials = { (s: String) in TextTools.firstMatch(#"^(\p{Lu}\.?[\s-]?){1,4}$"#, in: s) != nil }
+        if words.count > 1, isInitials(words.last!), !isInitials(words[0]), m[2] == nil || !isInitials(m[3] ?? "") { words.removeLast() }
+        return words.last ?? ""
     }
 
     private static func isEndOfList(_ text: String, line: PageLine, entrySize: CGFloat) -> Bool {

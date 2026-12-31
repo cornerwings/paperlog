@@ -67,7 +67,7 @@ struct ReferencesView: View {
 
     private func row(_ e: ReferenceEntry) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(e.key).font(.footnote).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 24, alignment: .trailing)
+            Text(e.key.first?.isLowercase == true ? "" : e.key).font(.footnote).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 24, alignment: .trailing)
             VStack(alignment: .leading, spacing: 3) {
                 Text(e.title ?? e.text).font(.reading(.callout)).lineLimit(3)
                 Text([e.authors, e.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)

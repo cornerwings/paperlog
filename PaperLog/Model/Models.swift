@@ -40,6 +40,8 @@ enum ReadingStatus: String, CaseIterable, Identifiable {
     /// same thing on every device and at every zoom.
     var positionPage: Int = 0
     var positionY: Double?
+    /// Set when reading as text, where the column is known.
+    var positionX: Double?
     var progress: Double = 0
     var pageCount: Int = 0
     var sectionTitle: String?

@@ -8,6 +8,8 @@ import SwiftUI
 nonisolated struct ReadingPosition: Hashable, Sendable {
     var page: Int
     var y: CGFloat
+    /// Which column, when known.
+    var x: CGFloat?
 }
 
 enum MarginTab: String, CaseIterable, Identifiable {
@@ -16,11 +18,12 @@ enum MarginTab: String, CaseIterable, Identifiable {
     var title: String { rawValue.capitalized }
 }
 
-/// A tapped citation and where to point its popover.
+/// A tapped citation, or an entry in the reference list, and where to point its popover.
 struct OpenCitation: Identifiable {
-    let mention: CitationMention
+    let keys: [String]
+    var mention: CitationMention?
     let rect: CGRect
-    var id: Int { mention.id }
+    var id: String { "\(mention?.id ?? -1) \(keys)" }
 }
 
 /// State for one open paper.
@@ -51,7 +54,7 @@ struct OpenCitation: Identifiable {
     /// Places jumped from, so any detour inside the paper can be undone.
     private(set) var returnPoints: [ReadingPosition] = []
 
-    @ObservationIgnored weak var canvas: CanvasController?
+    @ObservationIgnored weak var canvas: (any ReadingSurface)?
     @ObservationIgnored private(set) var lastPosition: ReadingPosition?
     @ObservationIgnored private var lastProgress: Double = 0
     @ObservationIgnored private let pages = PageClass()
@@ -65,7 +68,39 @@ struct OpenCitation: Identifiable {
         page = paper.positionPage
     }
 
-    var savedPosition: ReadingPosition? { paper.positionY.map { ReadingPosition(page: paper.positionPage, y: CGFloat($0)) } }
+    /// Where to open, or where the other view left off.
+    var savedPosition: ReadingPosition? {
+        lastPosition ?? paper.positionY.map { ReadingPosition(page: paper.positionPage, y: CGFloat($0), x: paper.positionX.map { CGFloat($0) }) }
+    }
+
+    // MARK: Text or page
+
+    var canReadAsText: Bool { !(analysis?.flow.isEmpty ?? true) }
+    /// What was chosen for this paper just now, over the general setting.
+    var textChoice: Bool?
+    /// A figure opened by itself.
+    var figure: FlowItem?
+
+    /// Drawing and choosing a region need the printed page, and return to the text afterwards.
+    func readsAsText(byDefault: Bool) -> Bool {
+        canReadAsText && !isDrawing && !isSelectingRegion && (textChoice ?? (byDefault && analysis?.isScanned != true))
+    }
+
+    func showPage(at place: PageRect) {
+        markReturn()
+        lastPosition = ReadingPosition(page: place.page, y: min(place.rect.maxY + 30, 10_000))
+        textChoice = false
+    }
+
+    func image(of anchor: TextAnchor) -> UIImage? {
+        let onPage = anchor.rects.filter { $0.page == anchor.page }.map(\.rect)
+        guard let first = onPage.first, let page = document?.page(at: anchor.page) as? ThemedPage else { return nil }
+        return page.image(of: onPage.reduce(first) { $0.union($1) }.insetBy(dx: -10, dy: -8).intersection(page.bounds(for: .mediaBox)))
+    }
+
+    func text(in place: PageRect) -> String {
+        String((document?.page(at: place.page)?.selection(for: place.rect)?.string.map(PassageText.clean) ?? "").prefix(1200))
+    }
 
     func open() async {
         paper.openedAt = .now
@@ -94,14 +129,14 @@ struct OpenCitation: Identifiable {
 
     // MARK: Position
 
-    func moved(to position: ReadingPosition, progress: Double, pageCount: Int) {
+    func moved(to position: ReadingPosition, progress: Double, pageCount: Int, section known: PaperSection? = nil) {
         lastPosition = position
         lastProgress = progress
         if page != position.page { page = position.page }
         // Glancing at a first page isn't reading. Turning to the second is.
         if position.page >= 1, paper.status == .queue { paper.status = .reading }
         if let l = landed, l.page != position.page || abs(l.y - position.y) > 60 { landed = nil }
-        let here = landed ?? analysis?.section(page: position.page, y: position.y)
+        let here = landed ?? known ?? analysis?.section(page: position.page, y: position.y)
         if here != section { section = here }
         if Date.now.timeIntervalSince(lastSave) > 2 { savePosition() }
     }
@@ -111,6 +146,7 @@ struct OpenCitation: Identifiable {
         lastSave = .now
         paper.positionPage = lastPosition.page
         paper.positionY = Double(lastPosition.y)
+        paper.positionX = lastPosition.x.map { Double($0) }
         paper.progress = lastProgress
         paper.sectionTitle = section.map { [$0.number, $0.title].compactMap { $0 }.joined(separator: " ") }
         try? library.context.save()
@@ -119,8 +155,8 @@ struct OpenCitation: Identifiable {
     // MARK: Moving around
 
     func jump(to anchor: TextAnchor) { markReturn(); canvas?.go(to: anchor) }
-    func jump(to section: PaperSection) { markReturn(); landed = section; canvas?.go(page: section.page, y: section.y) }
-    func jump(page: Int, y: CGFloat) { markReturn(); canvas?.go(page: page, y: y) }
+    func jump(to section: PaperSection) { markReturn(); landed = section; canvas?.go(to: section) }
+    func jump(to position: ReadingPosition) { markReturn(); canvas?.go(to: position) }
 
     private func markReturn() {
         guard let lastPosition, returnPoints.last != lastPosition else { return }
@@ -130,7 +166,7 @@ struct OpenCitation: Identifiable {
 
     func goBack() {
         guard let point = returnPoints.popLast() else { return }
-        canvas?.go(page: point.page, y: point.y)
+        canvas?.go(to: point)
     }
 
     func dismissReturn() { returnPoints = [] }
@@ -144,8 +180,9 @@ struct OpenCitation: Identifiable {
         showsMargin = true
     }
 
-    func open(_ mention: CitationMention, at rect: CGRect) {
-        let opened = OpenCitation(mention: mention, rect: rect)
+    func open(_ mention: CitationMention, at rect: CGRect) { open(OpenCitation(keys: mention.keys, mention: mention, rect: rect)) }
+
+    func open(_ opened: OpenCitation) {
         guard isCompact, showsMargin else { citation = opened; return }
         // A phone shows one sheet at a time.
         showsMargin = false
@@ -157,7 +194,7 @@ struct OpenCitation: Identifiable {
 
     func follow(_ link: PaperLink) {
         switch link.target {
-        case .page(let page, let point): jump(page: page, y: point.y)
+        case .page(let page, let point): jump(to: ReadingPosition(page: page, y: point.y, x: point.x > 0 ? point.x : nil))
         case .url(let url): UIApplication.shared.open(url)
         }
     }

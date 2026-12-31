@@ -17,7 +17,7 @@ struct CitationCard: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 4) {
                             ForEach(keys, id: \.self) { k in
-                                Button("[\(k)]") { selected = k }
+                                Button(ReferenceEntry.label(k)) { selected = k }
                                     .font(.subheadline.weight(k == key ? .semibold : .regular)).monospacedDigit()
                                     .foregroundStyle(k == key ? Color.ink : .secondary)
                                     .padding(.trailing, 10).padding(.vertical, 6)
@@ -54,7 +54,7 @@ struct ReferenceDetail: View {
         VStack(alignment: .leading, spacing: 18) {
             header
             actions
-            if let why { cited(why) }
+            if let why, !why.context.isEmpty { cited(why) }
             if let passage, let shelf {
                 VStack(alignment: .leading, spacing: 8) {
                     Eyebrow("Related passage in \(shelf.shortTitle)")
@@ -77,7 +77,7 @@ struct ReferenceDetail: View {
             if found != nil {
                 VStack(alignment: .leading, spacing: 6) {
                     Eyebrow("As printed")
-                    Text("[\(entry.key)] \(entry.text)").font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(entry.key.first?.isLowercase == true ? entry.text : "[\(entry.key)] \(entry.text)").font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
                 }
             }
         }

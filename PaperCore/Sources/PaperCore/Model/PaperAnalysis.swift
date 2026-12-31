@@ -19,10 +19,10 @@ public struct TextAnchor: Codable, Hashable, Sendable {
 /// Everything Paper Log derives from a PDF. It can always be rebuilt, so it is cached
 /// on disk next to the paper and never synced.
 ///
-/// `blocks` hold the paper's prose in reading order. Grounding, passage search and, eventually,
-/// a reflowed reading mode are all built on them.
+/// `blocks` hold the paper's prose in reading order. Grounding and passage search are
+/// built on them. `flow` is the same paper set as one column, with its figures, for reading as text.
 public struct PaperAnalysis: Codable, Sendable {
-    public static let currentVersion = 1
+    public static let currentVersion = 3
 
     public var version = PaperAnalysis.currentVersion
     public var pageCount: Int
@@ -33,6 +33,10 @@ public struct PaperAnalysis: Codable, Sendable {
     public var links: [PaperLink]
     /// The area of the page the text occupies, so the reader can trim print margins.
     public var contentBox: CGRect?
+    /// Empty when the paper only reads well as printed.
+    public var flow: [FlowItem] = []
+    /// The text was recognised from pictures of pages, so symbols may be wrong.
+    public var isScanned = false
     /// What the first page says about the paper itself.
     public var extracted: PaperMetadata
 
@@ -72,7 +76,7 @@ public struct PaperSection: Codable, Hashable, Identifiable, Sendable {
 }
 
 public struct ReferenceEntry: Codable, Hashable, Identifiable, Sendable {
-    /// The label used in the text: "12", "Bac78", or "lamport1978".
+    /// The label used in the text: "12", "Bac78", or for author and year, "lamport1978" or "liu2019a".
     public var key: String
     public var text: String
     public var title: String?
@@ -83,6 +87,15 @@ public struct ReferenceEntry: Codable, Hashable, Identifiable, Sendable {
     public var url: URL?
     public var location: PageRect
     public var id: String { key }
+
+    var isAuthorYear: Bool { Self.isAuthorYear(key) }
+    private static func isAuthorYear(_ key: String) -> Bool { TextTools.firstMatch(#"^\p{Ll}+(\d{4}[a-z]?|-[a-z])?$"#, in: key) != nil }
+
+    /// A key as a reader would write it: "[12]" or "Lamport 1978".
+    public static func label(_ key: String) -> String {
+        guard isAuthorYear(key) else { return "[\(key)]" }
+        return key.prefix(while: \.isLetter).capitalized + " " + key.drop(while: \.isLetter).drop(while: { $0 == "-" })
+    }
 }
 
 public struct CitationMention: Codable, Hashable, Identifiable, Sendable {

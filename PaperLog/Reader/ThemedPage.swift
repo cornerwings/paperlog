@@ -13,7 +13,10 @@ nonisolated final class ThemedPage: PDFPage {
     }
 
     override func draw(with box: PDFDisplayBox, to context: CGContext) {
-        let theme = Self.theme
+        Self.tint(context, Self.theme) { super.draw(with: box, to: context) }
+    }
+
+    private static func tint(_ context: CGContext, _ theme: ReadingTheme, _ content: () -> Void) {
         // Whatever tile is being drawn. PDFKit moves a cropped page's origin, so its bounds would miss a strip.
         let rect = context.boundingBoxOfClipPath
         context.saveGState()
@@ -22,7 +25,7 @@ nonisolated final class ThemedPage: PDFPage {
         context.restoreGState()
 
         context.saveGState()
-        super.draw(with: box, to: context)
+        content()
         context.restoreGState()
 
         context.saveGState()
@@ -37,7 +40,7 @@ nonisolated final class ThemedPage: PDFPage {
             context.beginTransparencyLayer(auxiliaryInfo: nil)
             context.setBlendMode(.normal)
             context.fill(rect)
-            super.draw(with: box, to: context)
+            content()
             context.endTransparencyLayer()
             context.restoreGState()
             let (b, t) = (theme.background.rgb, theme.text.rgb)
@@ -55,10 +58,10 @@ nonisolated final class ThemedPage: PDFPage {
         context.restoreGState()
     }
 
-    /// The untouched page, for sending a figure or equation to a vision model.
-    func image(of rect: CGRect, scale: CGFloat = 2.5) -> UIImage? {
+    /// Part of the page: untouched, for sending to a vision model, or in a theme's colours, for showing.
+    func image(of rect: CGRect, scale: CGFloat = 2.5, limit: CGFloat = 1600, theme: ReadingTheme? = nil) -> UIImage? {
         guard let page = pageRef, rect.width > 4, rect.height > 4 else { return nil }
-        let scale = min(scale, 1600 / max(rect.width, rect.height))
+        let scale = min(scale, limit / max(rect.width, rect.height))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
@@ -70,7 +73,7 @@ nonisolated final class ThemedPage: PDFPage {
             c.translateBy(x: 0, y: size.height)
             c.scaleBy(x: scale, y: -scale)
             c.translateBy(x: -rect.minX, y: -rect.minY)
-            c.drawPDFPage(page)
+            if let theme { Self.tint(c, theme) { c.drawPDFPage(page) } } else { c.drawPDFPage(page) }
         }
     }
 }

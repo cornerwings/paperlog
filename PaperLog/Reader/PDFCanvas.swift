@@ -65,7 +65,7 @@ struct PDFCanvas: UIViewRepresentable {
 }
 
 /// Drives the PDF view: layout, position, taps, overlays and ink.
-final class CanvasController: NSObject {
+final class CanvasController: NSObject, ReadingSurface {
     let host = UIView()
     let view = PaperPDFView()
     private let citations = CitationAccessibilityView()
@@ -190,7 +190,7 @@ final class CanvasController: NSObject {
     /// The margin opening or the device rotating changes the width. Keep the same line at the top.
     private func refit() {
         guard configured, view.document != nil, view.bounds.width > 0 else { return }
-        let position = model.lastPosition ?? model.savedPosition
+        let position = model.savedPosition
         if isFitted { fit() } else { view.minScaleFactor = fittedScale * 0.75; applyInsets() }
         restore(position)
     }
@@ -233,19 +233,19 @@ final class CanvasController: NSObject {
         model.moved(to: position, progress: min(1, max(0, travelled / total)), pageCount: document.pageCount)
     }
 
-    func go(to anchor: TextAnchor, flashing: Bool = true) {
+    func go(to anchor: TextAnchor) {
         guard let first = anchor.rects.first else { return }
         // Near landings glide; far ones cut, because racing past ten pages is disorienting.
         let near = abs((currentPosition()?.page ?? 0) - first.page) <= 1 && !UIAccessibility.isReduceMotionEnabled
         scrollTo(page: first.page, y: first.rect.maxY, below: view.bounds.height * 0.22, animated: near)
-        guard flashing else { return }
         Task {
             try? await Task.sleep(for: .milliseconds(near ? 380 : 120))
             for (page, group) in Dictionary(grouping: anchor.rects, by: \.page) { overlays[page]?.flash(group.map(\.rect), theme: theme) }
         }
     }
 
-    func go(page: Int, y: CGFloat, animated: Bool = false) { scrollTo(page: page, y: y, below: 12, animated: animated) }
+    func go(to position: ReadingPosition) { scrollTo(page: position.page, y: position.y, below: 12, animated: false) }
+    func go(to section: PaperSection) { scrollTo(page: section.page, y: section.y, below: 12, animated: false) }
 
     // MARK: Taps
 
@@ -263,7 +263,7 @@ final class CanvasController: NSObject {
         let reach = 11 / view.scaleFactor
         let hit = model.analysis?.mentions.filter { $0.page == index }
             .compactMap { m -> (CitationMention, CGFloat)? in
-                m.rects.map { Self.distance(p, $0) }.min().flatMap { $0 <= reach ? (m, $0) : nil }
+                m.rects.map { $0.distance(to: p) }.min().flatMap { $0 <= reach ? (m, $0) : nil }
             }.min { $0.1 < $1.1 }?.0
         if let hit {
             model.open(hit, at: view.convert(hit.rects[0], from: page))
@@ -285,10 +285,6 @@ final class CanvasController: NSObject {
                 return view.bounds.contains(frame) ? (m, frame) : nil
             }
         }
-    }
-
-    private static func distance(_ p: CGPoint, _ r: CGRect) -> CGFloat {
-        hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY))
     }
 
     /// Double-tap reads the column under the finger; again to see the whole page.
@@ -325,16 +321,10 @@ final class CanvasController: NSObject {
         guard let anchor = view.currentSelection.flatMap(anchor) else { return }
         view.clearSelection()
         switch action {
-        case .ask: model.ask(about: anchor, image: image(of: anchor))
+        case .ask: model.ask(about: anchor, image: model.image(of: anchor))
         case .highlight: model.addHighlight(anchor)
         case .note: model.startNote(anchor)
         }
-    }
-
-    private func image(of anchor: TextAnchor) -> UIImage? {
-        let onPage = anchor.rects.filter { $0.page == anchor.page }.map(\.rect)
-        guard let first = onPage.first, let page = view.document?.page(at: anchor.page) as? ThemedPage else { return nil }
-        return page.image(of: onPage.reduce(first) { $0.union($1) }.insetBy(dx: -10, dy: -8).intersection(page.bounds(for: .mediaBox)))
     }
 
     /// Turns a rectangle drawn on screen into a figure to ask about.
@@ -342,8 +332,8 @@ final class CanvasController: NSObject {
         guard let page = view.page(for: CGPoint(x: rect.midX, y: rect.midY), nearest: true) as? ThemedPage, let index = view.document?.index(for: page) else { return }
         let region = view.convert(rect, to: page).intersection(page.bounds(for: .cropBox))
         guard region.width > 12, region.height > 12, let image = page.image(of: region) else { return }
-        let text = page.selection(for: region)?.string.map(PassageText.clean) ?? ""
-        model.ask(about: TextAnchor(rects: [PageRect(page: index, rect: region)], quote: String(text.prefix(1200))), image: image, isRegion: true)
+        let place = PageRect(page: index, rect: region)
+        model.ask(about: TextAnchor(rects: [place], quote: model.text(in: place)), image: image, isRegion: true)
     }
 
     // MARK: Overlays and ink
@@ -435,4 +425,8 @@ extension CanvasController: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
         (g as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 && (other as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
     }
+}
+
+extension CGRect {
+    func distance(to p: CGPoint) -> CGFloat { hypot(max(minX - p.x, 0, p.x - maxX), max(minY - p.y, 0, p.y - maxY)) }
 }

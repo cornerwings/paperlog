@@ -15,6 +15,7 @@ public enum PaperAnalyzer {
         for i in 0..<document.pageCount {
             pages.append(document.page(at: i).map { PageLines.extract($0, index: i) } ?? [])
         }
+        let printed = pages
         pages = removingRunningHeads(pages)
         let lines = pages.flatMap { $0 }
         let bodySize = dominantFontSize(lines)
@@ -25,7 +26,12 @@ public enum PaperAnalyzer {
 
         var sections: [PaperSection] = []
         var blocks = Blocks.build(body, bodySize: bodySize, sections: &sections)
-        if let outline = outlineSections(document), outline.count > 3 {
+        if var outline = outlineSections(document), outline.count > 3 {
+            // LaTeX leaves the reference list out of the outline.
+            if let at = bibliography.heading, !outline.contains(where: { ["references", "bibliography"].contains($0.title.lowercased()) }) {
+                let next = outline.firstIndex { $0.page > at.page || ($0.page == at.page && $0.y < at.rect.maxY) } ?? outline.count
+                outline.insert(PaperSection(id: (outline.map(\.id).max() ?? 0) + 1, number: nil, title: "References", level: 0, page: at.page, y: at.rect.maxY), at: next)
+            }
             sections = outline
             for i in blocks.indices {
                 let b = blocks[i]
@@ -45,6 +51,8 @@ public enum PaperAnalyzer {
             extracted: FirstPage.metadata(pages.first ?? [], document: document)
         )
         analysis.mentions = CitationFinder.find(in: document, analysis: analysis)
+        analysis.isScanned = FlowBuilder.isScanned(document)
+        analysis.flow = FlowBuilder.build(document, all: printed, lines: lines, bibliography: bibliography, bodySize: bodySize, analysis: analysis)
         return analysis
     }
 
@@ -63,7 +71,9 @@ public enum PaperAnalyzer {
         return pages.map { page in
             let drop = edges(page).filter { i in
                 let s = signature(page[i])
-                if s.count < 3 { return page[i].text.trimmingCharacters(in: .whitespacesAndNewlines).count <= 8 }
+                if s.count < 3 || s.allSatisfy("ivxlc".contains) {
+                    return TextTools.firstMatch(#"^[\s\-–—·•.|]*(\d{1,4}|[ivxlc]{1,6}|[A-Z]?-?\d{1,3})[\s\-–—·•.|]*$"#, in: page[i].text) != nil
+                }
                 return pages.count > 3 && (counts[s] ?? 0) >= max(3, pages.count / 3)
             }
             return page.enumerated().filter { !drop.contains($0.offset) }.map(\.element)
@@ -128,7 +138,7 @@ public enum PaperAnalyzer {
                     out.append(PaperLink(page: i, rect: a.bounds, target: .url(url)))
                 } else if let d = a.destination ?? (a.action as? PDFActionGoTo)?.destination, let p = d.page {
                     let y = d.point.y > 0 && d.point.y < 1e5 ? d.point.y : p.bounds(for: .mediaBox).maxY
-                    out.append(PaperLink(page: i, rect: a.bounds, target: .page(document.index(for: p), CGPoint(x: 0, y: y))))
+                    out.append(PaperLink(page: i, rect: a.bounds, target: .page(document.index(for: p), CGPoint(x: d.point.x > 0 && d.point.x < 1e5 ? d.point.x : 0, y: y))))
                 }
             }
         }
